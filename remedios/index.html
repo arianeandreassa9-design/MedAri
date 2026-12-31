@@ -76,7 +76,7 @@ p.row a{color:var(--mu)}
 <input id="busca" type="search" placeholder="Buscar por nome ou para que serve" aria-label="Buscar">
 <div id="lista"></div>
 <p id="vazio">Carregando…</p>
-<p class="row"><label class="imp">Importar lista<input id="arquivo" type="file" accept=".json,application/json" hidden></label><a href="../">Voltar para a MediAri</a></p>
+<p class="row"><label class="imp">Importar lista<input id="arquivo" type="file" accept=".json,application/json" hidden></label><button type="button" id="sair">Sair</button><a id="voltar" href="../" hidden>Voltar para a MediAri</a></p>
 </div>
 <p id="carregando">Carregando…</p>
 </main>
@@ -207,6 +207,7 @@ if(!window.firebase){$('carregando').textContent='Não consegui carregar. Confir
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth=firebase.auth(),google=()=>new firebase.auth.GoogleAuthProvider();
 let aviso='';
+$('sair').onclick=()=>auth.signOut();
 $('entrar').onclick=()=>{
   aviso='';$('loginMsg').textContent='';
   auth.signInWithPopup(google()).catch(e=>{
@@ -218,14 +219,17 @@ auth.onAuthStateChanged(u=>{
   if(parar){parar();parar=null}
   ref=null;itens=[];$('salvar').disabled=true;
   if(!u){tela('login',aviso);return}
-  if(String(u.email).toLowerCase()!==OWNER_EMAIL.toLowerCase()){aviso='Esta conta não tem acesso.';auth.signOut();return}
+  aviso='';$('voltar').hidden=String(u.email).toLowerCase()!==OWNER_EMAIL.toLowerCase();
   tela('app');
   ref=firebase.firestore().doc('config/remedios');
   parar=ref.onSnapshot(s=>{
     $('salvar').disabled=false;
     itens=Object.entries((s.data()||{}).itens||{}).map(([id,d])=>({id,...d}));
     desenhar();
-  },()=>{$('vazio').textContent='Não foi possível abrir sua lista. Recarregue a página.'});
+  },e=>{
+    if(e.code==='permission-denied'){aviso='Esta conta não tem acesso.';auth.signOut();return}
+    $('vazio').textContent='Não foi possível abrir a lista. Recarregue a página.';
+  });
 });
 })();
 </script>
