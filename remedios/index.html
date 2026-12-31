@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meus remédios</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--tx:#1d2521;--mu:#5f6b65;--ln:#dde2df;--ac:#1f6f5c;--on:#fff;--red:#b3261e;--amb:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#141817;--card:#1d2321;--tx:#e8edea;--mu:#9ba8a2;--ln:#303936;--ac:#5cc3a8;--on:#0d1a16;--red:#ff8a80;--amb:#f2bd5c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0 0 14px}
+form,.item{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:14px}
+label{display:block;font-size:13px;color:var(--mu);margin-bottom:10px}
+input{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--ln);border-radius:8px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--ln);background:none;color:var(--tx);padding:7px 14px}
+button.p{background:var(--ac);border-color:var(--ac);color:var(--on);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+#msg{font-size:14px;color:var(--red);margin:8px 0 0}
+#msg:empty{display:none}
+#busca{margin:20px 0 10px;background:var(--card)}
+.item{margin-bottom:8px;overflow-wrap:anywhere}
+.item b{font-size:17px}
+.item p{margin:2px 0 8px;color:var(--mu)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.val{margin-right:auto;font-size:14px}
+.vencido{color:var(--red);font-weight:600}
+.perto{color:var(--amb);font-weight:600}
+.row button{font-size:13px;padding:4px 10px}
+#vazio,#carregando{color:var(--mu);text-align:center}
+#loginMsg{color:var(--red)}
+.imp{cursor:pointer;text-decoration:underline;margin:0 auto 0 0}
+p.row{margin-top:20px;font-size:14px}
+p.row a{color:var(--mu)}
+</style>
+</head>
+<body>
+<main>
+<div id="login" hidden><h1>Meus remédios</h1><button type="button" class="p" id="entrar">Entrar com Google</button><p id="loginMsg" role="alert"></p></div>
+<div id="app" hidden>
+<h1>Meus remédios</h1>
+<form id="f">
+  <label>Nome do remédio<input id="nome" autocomplete="off" required maxlength="80"></label>
+  <label>Validade (mês/ano, como na caixa)<input id="validade" inputmode="numeric" placeholder="08/2027" autocomplete="off" required maxlength="7"></label>
+  <label>Para que serve<input id="uso" autocomplete="off" required maxlength="160"></label>
+  <label>Quantidade de caixas<input id="caixas" type="number" inputmode="numeric" min="0" max="999" step="1" required></label>
+  <div class="row">
+    <button class="p" id="salvar" disabled>Adicionar</button>
+    <button type="button" id="cancelar" hidden>Cancelar</button>
+  </div>
+  <p id="msg" role="alert"></p>
+</form>
+<input id="busca" type="search" placeholder="Buscar por nome ou para que serve" aria-label="Buscar">
+<div id="lista"></div>
+<p id="vazio">Carregando…</p>
+<p class="row"><label class="imp">Importar lista<input id="arquivo" type="file" accept=".json,application/json" hidden></label><a href="../">Voltar para a MediAri</a></p>
+</div>
+<p id="carregando">Carregando…</p>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDHaUCLQpu3Ar0N3Y8Rp6ApHSnSvlVn28M",
+  authDomain: "medari-92c34.firebaseapp.com",
+  projectId: "medari-92c34",
+  storageBucket: "medari-92c34.firebasestorage.app",
+  messagingSenderId: "54109367807",
+  appId: "1:54109367807:web:f31791b95802b1f69d4bca"
+};
+window.OWNER_EMAIL = "arianeandreassa9@gmail.com";
+(()=>{
+const $=i=>document.getElementById(i);
+let itens=[],editando=null,apagando=null,ref=null,parar=null;
+
+
+function modo(){$('salvar').textContent=editando?'Salvar alteração':'Adicionar';$('cancelar').hidden=!editando}
+function limpar(){$('f').reset();editando=null;$('msg').textContent='';modo()}
+
+$('validade').addEventListener('input',e=>{
+  if(e.inputType&&e.inputType.startsWith('delete'))return;
+  const d=e.target.value.replace(/\D/g,'').slice(0,6);
+  e.target.value=d.length>2?d.slice(0,2)+'/'+d.slice(2):d;
+});
+
+function situacao(v){
+  const [m,a]=v.split('/').map(Number);
+  const dias=(new Date(a,m,1)-new Date())/864e5;
+  if(dias<=0)return ['vencido','Vencido · '+v];
+  if(dias<=60)return ['perto','Vence em breve · '+v];
+  return ['','Validade '+v];
+}
+const ordem=v=>v.slice(3)+v.slice(0,2);
+const el=(t,txt,c)=>{const e=document.createElement(t);if(txt)e.textContent=txt;if(c)e.className=c;return e};
+
+function desenhar(){
+  const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const q=norm($('busca').value.trim());
+  const vis=itens.filter(i=>norm(i.nome+' '+i.uso).includes(q)).sort((a,b)=>ordem(a.validade).localeCompare(ordem(b.validade)));
+  $('lista').replaceChildren(...vis.map(i=>{
+    const c=el('div','','item'),r=el('div','','row');
+    const [cls,txt]=situacao(i.validade);
+    const ed=el('button','Editar'),ex=el('button',apagando===i.id?'Confirmar exclusão':'Excluir',apagando===i.id?'vencido':'');
+    ed.onclick=()=>{editando=i.id;for(const k of ['nome','validade','uso','caixas'])$(k).value=i[k]??'';modo();$('f').scrollIntoView();$('nome').focus()};
+    ex.onclick=async()=>{
+      if(apagando!==i.id){apagando=i.id;desenhar();return}
+      apagando=null;
+      try{await ref.update({['itens.'+i.id]:firebase.firestore.FieldValue.delete()});if(editando===i.id)limpar()}
+      catch(e){$('msg').textContent='Não consegui excluir. Tente de novo.'}
+    };
+    r.append(el('span',txt,'val '+cls),ed,ex);
+    const n=i.caixas;
+    c.append(el('b',i.nome),el('p',i.uso),el('div',n==null?'Quantidade não informada':n+(n===1?' caixa':' caixas')),r);
+    return c;
+  }));
+  $('vazio').textContent=vis.length?'':itens.length?'Nada encontrado.':'Nenhum remédio cadastrado ainda.';
+}
+
+$('busca').oninput=desenhar;
+$('cancelar').onclick=limpar;
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  if(!ref)return;
+  const d={nome:$('nome').value.trim(),validade:$('validade').value.trim(),uso:$('uso').value.trim(),caixas:Number($('caixas').value)};
+  if(!d.nome||!d.uso){$('msg').textContent='Preencha o nome e para que serve.';return}
+  if(!/^(0[1-9]|1[0-2])\/20\d\d$/.test(d.validade)){$('msg').textContent='Escreva a validade como mês/ano, por exemplo 08/2027.';return}
+  if($('caixas').value===''||!Number.isInteger(d.caixas)||d.caixas<0){$('msg').textContent='Informe quantas caixas você tem (número inteiro).';return}
+  $('msg').textContent='';$('salvar').disabled=true;
+  try{
+    const id=editando||Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+    await ref.set({itens:{[id]:d}},{merge:true});
+    limpar();
+  }catch(err){$('msg').textContent='Não consegui salvar. O texto continua aqui, tente de novo.'}
+  $('salvar').disabled=false;
+};
+
+
+$('arquivo').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(!f||!ref)return;
+  try{
+    const novos={};
+    for(const i of JSON.parse(await f.text())){
+      if(!/^[a-z0-9]+$/.test(i.id)||!i.nome||!/^(0[1-9]|1[0-2])\/20\d\d$/.test(i.validade))throw 0;
+      novos[i.id]={nome:String(i.nome),validade:i.validade,uso:String(i.uso||''),caixas:Number(i.caixas)||0};
+    }
+    await ref.set({itens:novos},{merge:true});
+    $('msg').textContent='';
+  }catch(err){$('msg').textContent='Não consegui importar esse arquivo.';$('f').scrollIntoView()}
+};
+
+function tela(qual,texto){
+  $('carregando').hidden=true;
+  $('app').hidden=qual!=='app';$('login').hidden=qual!=='login';
+  if(qual==='login')$('loginMsg').textContent=texto||'';
+}
+if(!window.firebase){$('carregando').textContent='Não consegui carregar. Confira a internet e recarregue.';return}
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth=firebase.auth(),google=()=>new firebase.auth.GoogleAuthProvider();
+let aviso='';
+$('entrar').onclick=()=>{
+  aviso='';$('loginMsg').textContent='';
+  auth.signInWithPopup(google()).catch(e=>{
+    if(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment')return auth.signInWithRedirect(google());
+    if(e.code!=='auth/popup-closed-by-user')$('loginMsg').textContent='Não foi possível entrar. Tente de novo.';
+  });
+};
+auth.onAuthStateChanged(u=>{
+  if(parar){parar();parar=null}
+  ref=null;itens=[];$('salvar').disabled=true;
+  if(!u){tela('login',aviso);return}
+  if(String(u.email).toLowerCase()!==OWNER_EMAIL.toLowerCase()){aviso='Esta conta não tem acesso.';auth.signOut();return}
+  tela('app');
+  ref=firebase.firestore().doc('config/remedios');
+  parar=ref.onSnapshot(s=>{
+    $('salvar').disabled=false;
+    itens=Object.entries((s.data()||{}).itens||{}).map(([id,d])=>({id,...d}));
+    desenhar();
+  },()=>{$('vazio').textContent='Não foi possível abrir sua lista. Recarregue a página.'});
+});
+})();
+</script>
+</body>
+</html>
